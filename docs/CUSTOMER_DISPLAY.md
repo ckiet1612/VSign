@@ -38,7 +38,17 @@ Khi mất kết nối:
 
 - **HTTPS.** Trình duyệt chỉ cho dùng camera và WebRTC trên HTTPS (hoặc `localhost`).
 - **Quyền camera** trên laptop khách. Nên chọn "Luôn cho phép" cho `vsign.io.vn`.
-- **Mạng.** Hai laptop dùng cùng Wi-Fi hoặc LAN thì chỉ cần STUN (mặc định là `stun:stun.l.google.com:19302`). Nếu hai máy ở hai mạng khác nhau, hoặc mạng chặn UDP ngang hàng, thì cần TURN. Cloudflare Tunnel không chuyển UDP nên không thay được TURN. Cấu hình TURN trên máy chủ như sau:
+- **Mạng.** Hai laptop dùng cùng Wi-Fi hoặc LAN thì chỉ cần STUN (mặc định là `stun:stun.l.google.com:19302`). Nếu hai máy ở hai mạng khác nhau, hoặc mạng chặn UDP ngang hàng, thì cần TURN. Cloudflare Tunnel không chuyển UDP nên không thay được TURN.
+
+  **Cloudflare TURN (khuyên dùng).** Miễn phí 1.000 GB dữ liệu gửi ra mỗi tháng. Trong dashboard Cloudflare, vào Realtime → TURN Server, tạo một key, rồi lưu Turn Token ID và API Token (chỉ hiện một lần) vào `data/cloudflare-turn.json`:
+
+  ```json
+  {"key_id": "...", "api_token": "..."}
+  ```
+
+  `scripts/run_public_local.sh` tự nạp file này. Ở nơi khác thì đặt `CLOUDFLARE_TURN_KEY_FILE` trỏ tới file, hoặc `CLOUDFLARE_TURN_KEY_ID` và `CLOUDFLARE_TURN_API_TOKEN`. Máy chủ xin Cloudflare mật khẩu TURN sống 48 giờ, dùng chung cho mọi kết nối mới trong 24 giờ đầu, và gửi mật khẩu mới (tin `ice_servers`) cho kết nối nào có mật khẩu còn dưới 12 giờ. Máy quầy lúc đó gửi lại offer, video ngắt chừng một giây. Nếu Cloudflare lỗi, kết nối dùng danh sách `DISPLAY_ICE_SERVERS` bên dưới và máy chủ thử lại sau 5 phút.
+
+  **TURN cố định.** Không có key Cloudflare thì máy chủ gửi nguyên danh sách này:
 
   ```bash
   export DISPLAY_ICE_SERVERS='[{"urls":"stun:stun.l.google.com:19302"},{"urls":"turn:turn.example.com:3478","username":"vsign","credential":"..."}]'

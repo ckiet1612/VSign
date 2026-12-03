@@ -41,6 +41,8 @@ export interface CommandMessage { type: "command"; name: "new_conversation" | "e
 
 export type ServerDisplayMessage =
   | { type: "welcome"; role: "staff" | "device"; display: { id: string; name: string }; ice_servers: RTCIceServer[] }
+  /** Replaces the welcome's ICE servers before their TURN credentials expire. */
+  | { type: "ice_servers"; ice_servers: RTCIceServer[] }
   | { type: "peer"; role: "staff"; online: boolean; name: string | null }
   | { type: "peer"; role: "device"; online: boolean }
   | { type: "occupied"; staff_name: string }
@@ -57,7 +59,7 @@ export const DISPLAY_CLOSE = {
   replaced: 4001, revoked: 4003, occupied: 4009, takenOver: 4010, ended: 4011,
 } as const;
 
-const SERVER_TYPES = new Set(["welcome", "peer", "occupied", "taken_over", "revoked", "pong", "error",
+const SERVER_TYPES = new Set(["welcome", "ice_servers", "peer", "occupied", "taken_over", "revoked", "pong", "error",
   "signal", "display_state", "command", "customer_action"]);
 
 export function parseServerDisplayMessage(raw: unknown): ServerDisplayMessage | null {

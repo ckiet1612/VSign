@@ -293,3 +293,148 @@ def test_ice_servers_come_from_the_environment(monkeypatch, tmp_path):
         monkeypatch.setenv('DISPLAY_ICE_SERVERS', bad)
         with pytest.raises(RuntimeError):
             Settings.from_env()
+
+
+def test_cloudflare_turn_key_comes_from_the_environment_or_a_file(monkeypatch, tmp_path):
+    from app.config import Settings
+    for name in ('CLOUDFLARE_TURN_KEY_ID', 'CLOUDFLARE_TURN_API_TOKEN', 'CLOUDFLARE_TURN_KEY_FILE'):
+        monkeypatch.delenv(name, raising=False)
+    settings = local_settings(monkeypatch, tmp_path)
+    assert settings.cloudflare_turn_key_id is None and settings.cloudflare_turn_api_token is None
+    key_file = tmp_path / 'cloudflare-turn.json'
+    key_file.write_text('{"key_id": "abc123", "api_token": "secret-token"}')
+    monkeypatch.setenv('CLOUDFLARE_TURN_KEY_FILE', str(key_file))
+    settings = Settings.from_env()
+    assert (settings.cloudflare_turn_key_id, settings.cloudflare_turn_api_token) == ('abc123', 'secret-token')
+    assert 'secret-token' not in repr(settings)
+    monkeypatch.setenv('CLOUDFLARE_TURN_KEY_ID', 'env-key')
+    monkeypatch.setenv('CLOUDFLARE_TURN_API_TOKEN', 'env-token')
+    assert Settings.from_env().cloudflare_turn_key_id == 'env-key'
+    for key_id, token in (('env-key', ''), ('', 'env-token'), ('bad/key', 'env-token'), ('env-key', 'has space')):
+        monkeypatch.setenv('CLOUDFLARE_TURN_KEY_ID', key_id)
+        monkeypatch.setenv('CLOUDFLARE_TURN_API_TOKEN', token)
+        with pytest.raises(RuntimeError):
+            Settings.from_env()
+    monkeypatch.delenv('CLOUDFLARE_TURN_KEY_ID')
+    monkeypatch.delenv('CLOUDFLARE_TURN_API_TOKEN')
+    for bad in ('not json', '{"key_id": "abc123"}', '{"key_id": "abc123", "api_token": 1}'):
+        key_file.write_text(bad)
+        with pytest.raises(RuntimeError):
+            Settings.from_env()
+
+
+class FakeCloudflare:
+    """Answers generate-ice-servers like Cloudflare, with a new credential per call, or fails when told to."""
+
+    def __init__(self):
+        self.requests = []
+        self.failing = False
+        self.reply = None
+
+    def __call__(self, url, headers, body):
+        import json
+        self.requests.append((url, headers, json.loads(body)))
+        if self.failing:
+            return 503, b''
+        n = len(self.requests)
+        return 201, json.dumps(self.reply or {'iceServers': [
+            {'urls': ['stun:stun.cloudflare.com:3478', 'stun:stun.cloudflare.com:53']},
+            {'urls': ['turn:turn.cloudflare.com:3478?transport=udp', 'turn:turn.cloudflare.com:53?transport=udp',
+                      'turns:turn.cloudflare.com:443?transport=tcp'], 'username': f'user{n}', 'credential': f'cred{n}'},
+        ]}).encode()
+
+
+def cloudflare_ice(configured=({'urls': ['stun:fallback.example:3478']},)):
+    from app.display_ice import DisplayIceServers
+    clock, fake = [1000.0], FakeCloudflare()
+    ice = DisplayIceServers(configured, 'key1', 'token1', clock=lambda: clock[0], post=fake)
+    return ice, clock, fake
+
+
+def run(coroutine):
+    """Runs a coroutine on its own loop, leaving the main thread's loop (which create_app uses on 3.9) alone."""
+    import asyncio
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coroutine)
+    finally:
+        loop.close()
+
+
+def test_cloudflare_credentials_are_shared_then_renewed_before_they_expire():
+    from app import display_ice
+
+    async def scenario():
+        ice, clock, fake = cloudflare_ice()
+        first = await ice.current()
+        assert fake.requests[0] == ('https://rtc.live.cloudflare.com/v1/turn/keys/key1/credentials/generate-ice-servers',
+                                    {'Authorization': 'Bearer token1'}, {'ttl': display_ice.CREDENTIAL_TTL_SECONDS})
+        # Port 53 is dropped: browsers refuse it, so it would only slow candidate gathering.
+        assert first.servers == ({'urls': ['stun:stun.cloudflare.com:3478']},
+                                 {'urls': ['turn:turn.cloudflare.com:3478?transport=udp',
+                                           'turns:turn.cloudflare.com:443?transport=tcp'],
+                                  'username': 'user1', 'credential': 'cred1'})
+        assert not ice.needs_refresh(first)
+        # New connections share one credential while it has more than a day left.
+        clock[0] += display_ice.CREDENTIAL_TTL_SECONDS - display_ice.REUSE_SECONDS - 1
+        assert await ice.current() == first and len(fake.requests) == 1
+        clock[0] += 2
+        second = await ice.current()
+        assert second.servers[1]['username'] == 'user2' and len(fake.requests) == 2
+        # An open connection is renewed once its credential has less than REFRESH_SECONDS left.
+        clock[0] = first.expires_at - display_ice.REFRESH_SECONDS + 1
+        assert ice.needs_refresh(first) and not ice.needs_refresh(second)
+
+    run(scenario())
+
+
+def test_cloudflare_failure_falls_back_and_retries_later():
+    from app import display_ice
+
+    async def scenario():
+        ice, clock, fake = cloudflare_ice()
+        fake.failing = True
+        grant = await ice.current()
+        assert grant.servers == ({'urls': ['stun:fallback.example:3478']},) and ice.needs_refresh(grant)
+        # Connections ask on every message while they hold the fallback; Cloudflare is asked only every RETRY_SECONDS.
+        await ice.current()
+        assert len(fake.requests) == 1
+        fake.failing = False
+        clock[0] += display_ice.RETRY_SECONDS
+        assert (await ice.current()).servers[1]['username'] == 'user2'
+        # A credential that still works is kept while Cloudflare is down.
+        fake.failing = True
+        clock[0] += display_ice.CREDENTIAL_TTL_SECONDS - display_ice.REUSE_SECONDS + 1
+        assert (await ice.current()).servers[1]['username'] == 'user2' and len(fake.requests) == 3
+        # A reply without a TURN credential is not used, and an exception is a failure like any other.
+        for reply in ({'iceServers': [{'urls': ['stun:x:3478']}]}, {'iceServers': [{'urls': ['https://x']}]}):
+            other, _, other_fake = cloudflare_ice()
+            other_fake.reply = reply
+            assert (await other.current()).servers == ({'urls': ['stun:fallback.example:3478']},)
+        broken, _, _ = cloudflare_ice()
+        broken.post = lambda *args: (_ for _ in ()).throw(TimeoutError())
+        assert (await broken.current()).servers == ({'urls': ['stun:fallback.example:3478']},)
+
+    run(scenario())
+
+
+def test_open_connections_receive_renewed_credentials(settings):
+    from app import display_ice
+    with TestClient(create_app(settings)) as client:
+        display_id, token = pair(client)
+        client.cookies.clear()
+        ice, clock, fake = cloudflare_ice()
+        client.app.state.display_ice = ice
+        with client.websocket_connect(f'/ws/display/{display_id}?role=device', headers=device_headers(token)) as device:
+            welcome = device.receive_json()
+            assert welcome['ice_servers'][1]['username'] == 'user1'
+            device.receive_json()
+            device.send_json({'type':'ping'})
+            assert device.receive_json() == {'type':'pong'}
+            clock[0] += display_ice.CREDENTIAL_TTL_SECONDS - display_ice.REFRESH_SECONDS + 1
+            device.send_json({'type':'ping'})
+            renewed = device.receive_json()
+            assert renewed['type'] == 'ice_servers' and renewed['ice_servers'][1]['username'] == 'user2'
+            assert device.receive_json() == {'type':'pong'}
+            device.send_json({'type':'ping'})
+            assert device.receive_json() == {'type':'pong'}

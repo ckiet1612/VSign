@@ -72,6 +72,34 @@ def _ice_servers_env() -> Tuple[dict, ...]:
     return tuple(value)
 
 
+def _cloudflare_turn_env() -> Tuple[Optional[str], Optional[str]]:
+    """A Cloudflare TURN key (id, API token), from CLOUDFLARE_TURN_KEY_ID/_API_TOKEN or the JSON CLOUDFLARE_TURN_KEY_FILE.
+
+    The server turns it into short-lived relay credentials for counter displays; see app.display_ice.
+    """
+    key_id = os.getenv("CLOUDFLARE_TURN_KEY_ID", "").strip()
+    api_token = os.getenv("CLOUDFLARE_TURN_API_TOKEN", "").strip()
+    path = os.getenv("CLOUDFLARE_TURN_KEY_FILE", "").strip()
+    if not key_id and not api_token and path:
+        import json
+        try:
+            target = Path(path).expanduser()
+            if target.is_symlink() or not target.is_file() or target.stat().st_size > 4096:
+                raise RuntimeError("CLOUDFLARE_TURN_KEY_FILE không hợp lệ")
+            value = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Không đọc được CLOUDFLARE_TURN_KEY_FILE") from exc
+        if not isinstance(value, dict) or set(value) != {"key_id", "api_token"} \
+                or not all(isinstance(item, str) for item in value.values()):
+            raise RuntimeError('CLOUDFLARE_TURN_KEY_FILE phải là {"key_id": "...", "api_token": "..."}')
+        key_id, api_token = value["key_id"].strip(), value["api_token"].strip()
+    if not key_id and not api_token:
+        return None, None
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", key_id) or not re.fullmatch(r"[\x21-\x7e]{1,512}", api_token):
+        raise RuntimeError("Cloudflare TURN cần cả key id và API token hợp lệ")
+    return key_id, api_token
+
+
 def _workspace_id_env() -> str:
     value = os.getenv("WORKSPACE_ID", "local").strip() or "local"
     if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", value) is None:
@@ -178,6 +206,8 @@ class Settings:
     model_deployment_runtime_url: str = "http://127.0.0.1:8002"
     integration_encryption_key: Optional[str] = field(default=None, repr=False)
     display_ice_servers: Tuple[dict, ...] = ({"urls": ["stun:stun.l.google.com:19302"]},)
+    cloudflare_turn_key_id: Optional[str] = None
+    cloudflare_turn_api_token: Optional[str] = field(default=None, repr=False)
     # "inference_only" serves just /health, /metadata and /ws/inference, authorized by signed
     # inference tokens instead of the platform database (used by the Modal GPU runtime).
     runtime_role: str = "full"
@@ -242,6 +272,7 @@ class Settings:
             "coreml": "coreml-v1",
         }
         default_version = default_versions[backend]
+        turn_key_id, turn_api_token = _cloudflare_turn_env()
         return cls(
             inference_backend=backend,
             model_version=os.getenv("MODEL_VERSION", default_version).strip() or default_version,
@@ -295,6 +326,8 @@ class Settings:
             model_deployment_runtime_url=os.getenv("MODEL_DEPLOYMENT_RUNTIME_URL", "http://127.0.0.1:8002").strip(),
             integration_encryption_key=_integration_key_env(),
             display_ice_servers=_ice_servers_env(),
+            cloudflare_turn_key_id=turn_key_id,
+            cloudflare_turn_api_token=turn_api_token,
             runtime_role=os.getenv("RUNTIME_ROLE", "full").strip().lower() or "full",
             inference_token_secret=_inference_token_secret_env(),
             modal_gpu_policy_path=Path(os.getenv("MODAL_GPU_POLICY_FILE") or "data/modal-gpu-enabled").expanduser(),

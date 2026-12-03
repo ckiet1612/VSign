@@ -190,6 +190,7 @@ function CounterScreen({ platformUrl, display, onUnpaired }: {
   const onMessage = useCallback((message: ServerDisplayMessage) => {
     switch (message.type) {
       case "welcome":
+      case "ice_servers":
         setIceServers(message.ice_servers);
         break;
       case "peer":

@@ -12,6 +12,7 @@ data/inference-token-secret
 data/modal-gpu-enabled
 data/.modal-gpu-enabled.*
 data/display-ice-servers.json
+data/cloudflare-turn.json
 *.db
 *.db-*
 *.sqlite

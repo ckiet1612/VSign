@@ -32,5 +32,10 @@ unset INFERENCE_TOKEN_SECRET RUNTIME_ROLE
 if [[ -f "${project_dir}/data/display-ice-servers.json" ]]; then
   export DISPLAY_ICE_SERVERS="$(cat "${project_dir}/data/display-ice-servers.json")"
 fi
+# A Cloudflare TURN key, turned into short-lived relay credentials; with it the list above is only the fallback.
+unset CLOUDFLARE_TURN_KEY_ID CLOUDFLARE_TURN_API_TOKEN CLOUDFLARE_TURN_KEY_FILE
+if [[ -f "${project_dir}/data/cloudflare-turn.json" ]]; then
+  export CLOUDFLARE_TURN_KEY_FILE="${project_dir}/data/cloudflare-turn.json"
+fi
 unset BOOTSTRAP_ADMIN_EMAIL BOOTSTRAP_ADMIN_PASSWORD BOOTSTRAP_ADMIN_NAME
 exec bash "${project_dir}/scripts/run_coreml_local.sh"

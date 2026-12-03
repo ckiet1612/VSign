@@ -16,6 +16,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.display import CounterDisplays
 from app.display_hub import CLOSE_ENDED, CLOSE_OCCUPIED, DisplayHub, Peer
+from app.display_ice import DisplayIceServers
 from app.platform_auth import SESSION_COOKIE_NAME, record_audit, resolve_local_admin, resolve_principal
 from contracts.v1.display import (
     DISPLAY_COOKIE_NAME, DISPLAY_MESSAGE_MAX_BYTES, ClaimRequest, CreateEnrollmentRequest, DeviceMessage,
@@ -147,6 +148,7 @@ def create_display_socket(settings):
             await websocket.close(code=1013, reason='Workspace chưa sẵn sàng')
             return
         hub: DisplayHub = websocket.app.state.display_hub
+        ice: DisplayIceServers = websocket.app.state.display_ice
         displays = CounterDisplays(database, settings)
         role = websocket.query_params.get('role')
         principal = None
@@ -169,7 +171,8 @@ def create_display_socket(settings):
         await websocket.accept()
         peer = Peer(websocket, role, principal.user.id if principal else None,
                     (principal.user.display_name or principal.user.email) if principal else display['name'])
-        await peer.send({'type':'welcome', 'role':role, 'display':display, 'ice_servers':list(settings.display_ice_servers)})
+        grant = await ice.current()
+        await peer.send({'type':'welcome', 'role':role, 'display':display, 'ice_servers':list(grant.servers)})
         if role == 'staff':
             takeover = websocket.query_params.get('takeover') == '1'
             occupant = await hub.join_staff(display_id, peer, takeover)
@@ -214,6 +217,12 @@ def create_display_socket(settings):
                     if not valid:
                         await peer.close(1008, 'Phiên đã hết hiệu lực')
                         break
+                if ice.needs_refresh(grant):
+                    # Counters stay connected for days; TURN credentials last two. New ones mean a fresh offer.
+                    renewed = await ice.current()
+                    if renewed.servers != grant.servers:
+                        await peer.send({'type':'ice_servers', 'ice_servers':list(renewed.servers)})
+                    grant = renewed
                 if len(raw.encode('utf-8')) > DISPLAY_MESSAGE_MAX_BYTES:
                     await peer.send({'type':'error', 'detail':'Tin nhắn quá lớn'})
                     continue

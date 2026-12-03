@@ -46,6 +46,7 @@ from app.platform_auth import SESSION_COOKIE_NAME, bootstrap_platform, resolve_p
 from app.inference_token import verify_inference_token
 from app.platform_router import create_platform_router
 from app.display_hub import DisplayHub
+from app.display_ice import DisplayIceServers
 from app.display_router import create_display_socket
 from app.sentence import SentenceComposer, create_sentence_composer
 from contracts.v1.workspace import WORKSPACE_API_VERSION
@@ -206,6 +207,7 @@ def create_app(
     app.state.platform_database = None
     app.state.password_hasher = password_hasher
     app.state.display_hub = DisplayHub()
+    app.state.display_ice = DisplayIceServers.from_settings(resolved_settings)
     if not inference_only:
         app.include_router(
             create_platform_router(

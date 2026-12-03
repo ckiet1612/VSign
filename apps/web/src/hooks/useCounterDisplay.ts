@@ -91,6 +91,9 @@ export function useCounterDisplay({ platformUrl, enabled, storageKey, onCustomer
         setDisplayName(message.display.name);
         setOccupiedBy(null);
         break;
+      case "ice_servers":
+        setIceServers(message.ice_servers);
+        break;
       case "peer":
         if (message.role === "device") {
           setDeviceOnline(message.online);
