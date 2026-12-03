@@ -147,7 +147,7 @@ async def run(args) -> dict:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mac", default="http://127.0.0.1:8000")
-    parser.add_argument("--modal", default="https://ckiet1612--vsign-inference-inference-ap-southeast.ap-south.modal.run")
+    parser.add_argument("--modal", default="https://vsigngpu--vsign-inference-inference-ap-southeast.ap-south.modal.run")
     parser.add_argument("--fixture", type=Path, default=Path(
         "ml/artifacts/sales30_personal_v3_bodycrop_curated_coreml_fp16/benchmark_r2/fixture.json"))
     parser.add_argument("--secret-file", type=Path, default=Path("data/inference-token-secret"))

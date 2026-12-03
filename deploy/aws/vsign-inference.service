@@ -1,0 +1,29 @@
+[Unit]
+Description=VSign AWS GPU inference-only runtime
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=vsign
+Group=vsign
+WorkingDirectory=/opt/vsign/runtime
+EnvironmentFile=/etc/vsign/inference.env
+ExecStart=/opt/vsign/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --ws-max-size 6291456 --no-access-log
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

@@ -109,7 +109,7 @@ app = modal.App(APP_NAME)
 
 @app.function(
     image=image,
-    gpu=["L4", "A10", "T4", "L40S", "A100-40GB", "A100-80GB"],
+    gpu=["L40S", "A100"],
     cpu=4.0,
     memory=16384,
     secrets=[modal.Secret.from_name(SECRET_NAME)],

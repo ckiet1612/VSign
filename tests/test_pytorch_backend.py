@@ -39,6 +39,7 @@ def tiny_backend():
     backend = PyTorchInferenceBackend.__new__(PyTorchInferenceBackend)
     backend._torch = torch
     backend._device = torch.device("cpu")
+    backend._dtype = backend._inference_dtype(torch, backend._device)
     backend.labels = ["yes", "no", "idle"]
     backend.confidence_threshold = .7
     backend.margin_threshold = .15
@@ -48,6 +49,14 @@ def tiny_backend():
         model[-1].bias.copy_(torch.tensor([5., 0., -1.]))
     backend._model = model.eval()
     return backend
+
+
+def test_inference_dtype_uses_fp16_only_on_cuda() -> None:
+    torch = pytest.importorskip("torch")
+    backend = PyTorchInferenceBackend.__new__(PyTorchInferenceBackend)
+
+    assert backend._inference_dtype(torch, torch.device("cuda")) is torch.float16
+    assert backend._inference_dtype(torch, torch.device("cpu")) is torch.float32
 
 
 def test_warmup_runs_real_forward_without_changing_predictions_or_weights() -> None:

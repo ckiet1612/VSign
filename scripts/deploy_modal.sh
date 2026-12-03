@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deploys the Modal GPU recognition runtime (Asia; L4/A10/T4/L40S/A100).
+# Deploys the Modal recognition runtime (Asia; L40S preferred, A100 fallback).
 # The browser uses it while it is up and falls back to the Mac on port 8000 otherwise.
 # Stop it with: .venv-modal/bin/modal app stop vsign-inference -y
 

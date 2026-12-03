@@ -78,8 +78,11 @@ class PyTorchInferenceBackend:
                 "Checkpoint không khớp kiến trúc MViTv2-S hoặc số class trong label map"
             ) from exc
         self._torch = torch
-        self._model = model.to(resolved_device).eval()
         self._device = resolved_device
+        self._dtype = self._inference_dtype(torch, resolved_device)
+        self._model = model.to(resolved_device).eval()
+        if resolved_device.type == "cuda":
+            self._model = self._model.half()
         self.last_timings_ms: dict[str, float] = {}
         # On CUDA this also pays kernel selection before the first real clip.
         self._warmup()
@@ -87,12 +90,18 @@ class PyTorchInferenceBackend:
     def _warmup(self) -> None:
         # Pay lazy operator initialization before the server accepts requests.
         tensor = self._torch.zeros(
-            (1, 3, FRAME_COUNT, FRAME_SIZE, FRAME_SIZE), device=self._device
+            (1, 3, FRAME_COUNT, FRAME_SIZE, FRAME_SIZE),
+            device=self._device,
+            dtype=self._dtype,
         )
         with self._torch.inference_mode():
             self._model(tensor)
         if self._device.type == "cuda":
             self._torch.cuda.synchronize(self._device)
+
+    @staticmethod
+    def _inference_dtype(torch_module: Any, device: Any) -> Any:
+        return torch_module.float16 if device.type == "cuda" else torch_module.float32
 
     @staticmethod
     def _extract_state_dict(checkpoint: Any) -> Mapping[str, Any]:
@@ -134,11 +143,13 @@ class PyTorchInferenceBackend:
     ) -> BackendPrediction:
         del sequence
         started = perf_counter()
-        tensor = self._torch.from_numpy(self._preprocess(frames)).to(self._device)
+        tensor = self._torch.from_numpy(self._preprocess(frames)).to(
+            self._device, dtype=getattr(self, "_dtype", self._torch.float32)
+        )
         prepared = perf_counter()
         with self._torch.inference_mode():
             logits = self._model(tensor)
-            probabilities = self._torch.softmax(logits, dim=1)[0].detach().cpu().numpy()
+            probabilities = self._torch.softmax(logits.float(), dim=1)[0].detach().cpu().numpy()
         inferred = perf_counter()
         if probabilities.size != len(self.labels):
             raise RuntimeError(

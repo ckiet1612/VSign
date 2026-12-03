@@ -11,8 +11,12 @@ reject() { echo "Public runtime: $*" >&2; exit 1; }
 [[ "${AUTH_REQUIRED:-true}" == true ]] || reject "authentication must be required."
 [[ "${AUTH_COOKIE_SECURE:-true}" == true ]] || reject "secure cookies are required for the HTTPS tunnel."
 [[ -f "${project_dir}/data/vsign-platform.db" ]] || reject "provision the shared account first; see docs/PUBLIC_LOGIN.md."
-if lsof -nP -iTCP:8000 -sTCP:LISTEN >/dev/null 2>&1; then
-  reject "port 8000 is already in use; do not start a duplicate."
+# A service bound only to a different address can share this port with the loopback listener.
+if lsof -nP -iTCP:8000 -sTCP:LISTEN -Fn 2>/dev/null | awk '
+  /^n(127\.0\.0\.1|0\.0\.0\.0|\*|\[::\]):8000$/ { found = 1 }
+  END { exit !found }
+'; then
+  reject "127.0.0.1:8000 is already in use; do not start a duplicate."
 fi
 
 export APP_ENV=production AUTH_REQUIRED=true LOCAL_ADMIN_ENABLED=false AUTH_COOKIE_SECURE=true

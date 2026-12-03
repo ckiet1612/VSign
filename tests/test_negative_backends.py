@@ -29,6 +29,7 @@ def test_idle_is_never_accepted_or_offered_as_a_transcript_word(
     if backend_type is PyTorchInferenceBackend:
         backend._torch = torch
         backend._device = torch.device("cpu")
+        backend._dtype = backend._inference_dtype(torch, backend._device)
         backend._model = lambda _tensor: torch.tensor([logits])
     else:
         backend._input_name = "frames"

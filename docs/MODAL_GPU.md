@@ -1,6 +1,6 @@
 # Nhận dạng trên Modal GPU, tự fallback về Mac
 
-Nhận dạng ưu tiên chạy trên Modal (NVIDIA L4/A10/T4/L40S/A100, PyTorch CUDA, cùng `best.pt` với Mac).
+Nhận dạng ưu tiên chạy trên Modal (NVIDIA L40S, dự phòng NVIDIA A100, cùng `best.pt` với Mac).
 Khi Modal tắt, lỗi hoặc đang khởi động, trình duyệt tự dùng Mac (port 8000, Core ML).
 Khi Modal hoạt động lại, trình duyệt tự quay về Modal giữa các lượt ký.
 
@@ -32,9 +32,9 @@ Trên camera, chip trạng thái hiện `AI: Đã kết nối · GPU` hoặc `·
 ## Cài đặt lần đầu
 
 ```bash
-python3.12 -m venv .venv-modal && .venv-modal/bin/pip install modal python-dotenv
+python3.12 -m venv .venv-modal && .venv-modal/bin/pip install --upgrade modal python-dotenv
 .venv-modal/bin/modal token new          # đăng nhập Modal trong trình duyệt
-bash scripts/deploy_modal.sh
+MODAL_PROFILE=vsigngpu bash scripts/deploy_modal.sh
 ```
 
 `deploy_modal.sh` làm các việc sau:
@@ -60,12 +60,17 @@ Modal in ra URL dạng `https://<workspace>--vsign-inference-inference.modal.run
 trên Vercel rồi redeploy:
 
 ```text
-VITE_INFERENCE_MODAL_HTTP_URL=https://ckiet1612--vsign-inference-inference-ap-southeast.ap-south.modal.run
-VITE_INFERENCE_MODAL_WS_URL=wss://ckiet1612--vsign-inference-inference-ap-southeast.ap-south.modal.run/ws/inference
+VITE_INFERENCE_MODAL_HTTP_URL=https://vsigngpu--vsign-inference-inference-ap-southeast.ap-south.modal.run
+VITE_INFERENCE_MODAL_WS_URL=wss://vsigngpu--vsign-inference-inference-ap-southeast.ap-south.modal.run/ws/inference
 ```
 
 Các biến `VITE_INFERENCE_*` và `VITE_PLATFORM_*` hiện có vẫn trỏ về `https://api.vsign.io.vn`.
 Nếu bỏ hai biến Modal, web chỉ dùng Mac như trước.
+
+Bản triển khai `vsigngpu` ngày 18/11/2026 dùng mã `fadfc61` với cấu hình chỉ chọn L40S.
+Nó chưa bao gồm thay đổi FP16 đang có trong checkout. `/health` và `/metadata` trả 200;
+metadata khớp Mac và ghi `NVIDIA L40S`. Một clip tổng hợp 16 khung hình qua WebSocket
+có token đã trả prediction `uncertain`. Đây là smoke test, chưa kiểm tra webcam hoặc web public.
 
 ## Web local cổng 5174
 
@@ -100,17 +105,24 @@ trên v5. Kết quả A10G nêu trên thuộc v4, không phải xác nhận mọ
 
 ## Vận hành
 
+Quản trị hệ thống có thể bật/tắt **GPU Modal** ngay bên trái nhãn **Backend** ở thanh trạng thái.
+Mặc định backend lưu `data/modal-gpu-enabled`. Trên Mac chạy web public, LaunchAgent dùng
+`MODAL_GPU_POLICY_FILE` để lưu bên ngoài iCloud tại
+`~/Library/Application Support/VSign/runtime/modal-gpu-enabled`. Các phiên dùng cùng backend
+nhận trạng thái sau lần đọc tiếp theo, khoảng 10 giây.
+Khi tắt, VSign ngừng thử kết nối Modal và dùng tuyến nhận dạng dự phòng hiện có. Container
+Modal tự ngủ sau thời gian nhàn rỗi; công tắc không gọi `Stop app` và không cần deploy lại GPU.
+
 | Việc | Lệnh |
 | --- | --- |
-| Deploy / cập nhật | `bash scripts/deploy_modal.sh` |
-| Tắt Modal (web tự về Mac) | `.venv-modal/bin/modal app stop vsign-inference -y` |
-| Bật lại | `bash scripts/deploy_modal.sh` |
-| Xem log | `.venv-modal/bin/modal app logs vsign-inference` |
+| Deploy / cập nhật | `MODAL_PROFILE=vsigngpu bash scripts/deploy_modal.sh` |
+| Tắt Modal (web tự chuyển sang máy dự phòng) | `MODAL_PROFILE=vsigngpu .venv-modal/bin/modal app stop vsign-inference` |
+| Bật lại sau khi đã tắt app | `MODAL_PROFILE=vsigngpu bash scripts/deploy_modal.sh` |
+| Xem log | `MODAL_PROFILE=vsigngpu .venv-modal/bin/modal app logs vsign-inference` |
 
 - Đổi model trên Mac thì phải deploy lại Modal. Nếu `model_version` lệch, web tự ở lại Mac.
-- GPU mặc định ở `ap` (toàn châu Á); có thể ghi đè bằng `MODAL_REGION`.
-  Danh sách GPU theo thứ tự ưu tiên là `L4`, `A10`, `T4`, `L40S`, `A100-40GB`, `A100-80GB`.
-  Chỉ một GPU được cấp, không chạy đồng thời cả danh sách. Chi phí phụ thuộc GPU được cấp.
+- GPU mặc định ở `ap` (châu Á–Thái Bình Dương); có thể ghi đè bằng `MODAL_REGION`.
+  Modal ưu tiên `L40S`, dùng `A100` trong cùng vùng nếu không cấp được L40S.
   Log `VSign CUDA device:` ghi thiết bị thực tế; metadata có `gpu_name`.
   WebSocket gửi `runtime_info` khi kết nối GPU để nhãn hiện đúng GPU của kết nối đó,
   ví dụ `Modal A10G` hay `Modal T4`. Client phải bỏ qua message không phải prediction.
@@ -118,17 +130,19 @@ trên v5. Kết quả A10G nêu trên thuộc v4, không phải xác nhận mọ
   Function `inference_ap_southeast` dùng `routing_region="ap-south"` (Mumbai).
   Chọn vùng container phát sinh phụ phí theo Modal. Không suy ra vùng GPU chỉ từ URL routing.
   Khi đổi routing region lần nữa phải tạo Function mới; không đổi routing trên Function cũ.
-- Cấu hình: một GPU trong danh sách trên, 4 CPU, 16 GiB RAM, tối đa 1 container. Mỗi WebSocket tối đa 1 giờ, sau đó web
+- Cấu hình: một GPU L40S hoặc A100, 4 CPU, 16 GiB RAM, tối đa 1 container. Mỗi WebSocket tối đa 1 giờ, sau đó web
   tự nối lại.
 - Giới hạn message WebSocket của Modal là 2 MiB. Một clip 16 frame WebP 224 px chỉ khoảng 0,3 MB.
-- Trên Modal, `best.pt` chạy FP32 CUDA; trên Mac là Core ML FP16. Trước khi bật cho người dùng, so hai
+- Trên Modal, `best.pt` chạy PyTorch CUDA FP16; trên Mac là Core ML FP16. Input preprocessing vẫn bắt đầu từ
+  `float32`, sau đó tensor và model CUDA được chuyển sang `float16`; logits được đưa về `float32` trước softmax.
+  Trước khi bật cho người dùng, so hai
   runtime trên bộ Personal CV.
 
 ## Kiểm tra runtime
 
 ```bash
-curl --max-time 60 https://ckiet1612--vsign-inference-inference-ap-southeast.ap-south.modal.run/health
-.venv-modal/bin/modal app logs vsign-inference --tail 30 --timestamps
+curl --max-time 60 https://vsigngpu--vsign-inference-inference-ap-southeast.ap-south.modal.run/health
+MODAL_PROFILE=vsigngpu .venv-modal/bin/modal app logs vsign-inference --tail 30 --timestamps
 ```
 
 `deployed` chỉ xác nhận app đã được tạo. Phải kiểm tra thêm health, metadata và WebSocket

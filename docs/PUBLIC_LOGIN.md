@@ -96,3 +96,55 @@ then run `bash scripts/run_public_local.sh` again. Both local and public clients
 are interrupted during the restart. Pushing Git does not restart this Mac backend.
 Database migrations and model promotion still require their existing explicit
 procedures; restarting does not perform either operation.
+
+On this Mac, the `vn.vsign.backend` LaunchAgent was moved out of the synced
+checkout on 2026-11-18 after File Provider offloading blocked startup. The
+active runtime root is `~/Library/Application Support/VSign/runtime`; its
+launcher and code are in `backend-release/`, the Core ML environment is in
+`coreml-venv/`, and the authoritative SQLite database is
+`backend-release/data/vsign-platform.db`. The original database in the checkout
+is a snapshot from before recovery. Deploy future backend code to the active
+release directory and preserve its database, runtime configuration and model
+artifacts before restarting the LaunchAgent.
+
+## 6. Tunnel recovery on 2026-11-03
+
+The frontend returned 200 and the local backend was healthy, but the public API
+returned Cloudflare 530 / error 1033. The old system connector repeatedly timed
+out over QUIC; its configured token file was also missing. The user supplied a
+token through private input, verified to belong to the existing VSign tunnel.
+No tunnel, DNS route, backend auth policy, or database was recreated.
+
+The replacement runs as the user's LaunchAgent `vn.vsign.tunnel`, with HTTP/2,
+automatic edge IP selection, and metrics bound only to loopback. Its plist is
+`~/Library/LaunchAgents/vn.vsign.tunnel.plist`. The token is outside the repo at
+`~/Library/Application Support/VSign/cloudflared/token` (0600, parent 0700).
+Never print the token, place it in `VITE_*`, or commit it.
+
+```bash
+launchctl print "gui/$(id -u)/vn.vsign.tunnel"
+launchctl kickstart -k "gui/$(id -u)/vn.vsign.tunnel"
+tail -n 30 ~/Library/Logs/VSign/cloudflared.err.log
+```
+
+It starts when this user logs in and restarts if the connector exits. This does
+not keep the Mac awake or replace its network connection. The Mac backend must
+remain available on loopback port 8000. The temporary recovery connector was
+stopped before checking the managed connector through the public hostname.
+
+Public verification after recovery: frontend and API health 200, metadata CORS
+with credentials allowed only for the configured origin, login preflight 200,
+anonymous auth/me and token issuance 401, anonymous inference WebSocket 403,
+and a locally signed test token completed an authenticated WSS round trip.
+Production Mac metadata matched AWS. This did not test a real user's browser
+login, camera capture, or deploy a new frontend build.
+
+The old root job `system/com.cloudflare.cloudflared` was not modified: changing
+it requires administrator rights, which were unavailable to this session. After
+confirming the new user agent works, an administrator can retire that old VSign
+job (not other cloudflared processes):
+
+```bash
+sudo launchctl disable system/com.cloudflare.cloudflared
+sudo launchctl bootout system/com.cloudflare.cloudflared
+```
