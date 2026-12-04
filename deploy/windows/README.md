@@ -77,6 +77,12 @@ logon-only `VSign-WindowsHost` task is retained but disabled.
 
 ## Checks and maintenance
 
+The web frontend remembers a successful Windows failover for the current browser
+tab, including reloads. It keeps the same database after F5 rather than waiting
+for the unavailable Mac again. A fresh tab session starts with the primary Mac;
+the selection contains only backend URLs, never credentials. If browser storage
+is blocked, failover still works for the current page.
+
 ```powershell
 # Use the existing Python environment, from this source checkout.
 $env:PYTHONPATH = 'services\inference;.'
