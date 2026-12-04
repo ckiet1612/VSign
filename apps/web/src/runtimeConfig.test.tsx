@@ -21,8 +21,8 @@ function Consumer() {
 const unauthorized = () => new Response(JSON.stringify({ detail: "Authentication required" }), {
   status: 401, headers: { "Content-Type": "application/json" },
 });
-beforeEach(() => { vi.useFakeTimers(); mounts = 0; });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+beforeEach(() => { vi.useFakeTimers(); window.sessionStorage.clear(); mounts = 0; });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function advance(ms = 0) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
 
 it("keeps the Mac when logged out and does not contact Windows", async () => {
@@ -68,6 +68,59 @@ it("does not switch on a single transient Mac failure", async () => {
   render(<RuntimeBoundary><Consumer /></RuntimeBoundary>);
   await advance(20000);
   expect(mounts).toBe(1);
+});
+
+it("keeps the selected Windows database immediately after reloading the same tab", async () => {
+  const fetcher = vi.fn(async (url: string) => url.startsWith("https://windows")
+    ? unauthorized() : new Response(null, { status: 503 }));
+  vi.stubGlobal("fetch", fetcher);
+  const firstPage = render(<RuntimeBoundary><Consumer /></RuntimeBoundary>);
+  await advance(5000);
+  expect(screen.getByText("windows:https://windows.example")).toBeInTheDocument();
+  firstPage.unmount();
+  fetcher.mockClear();
+
+  render(<RuntimeBoundary><Consumer /></RuntimeBoundary>);
+  expect(screen.getByText("windows:https://windows.example")).toBeInTheDocument();
+  await advance(15000);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("does not remember Windows when its availability probe failed", async () => {
+  const fetcher = vi.fn(async () => new Response(null, { status: 503 }));
+  vi.stubGlobal("fetch", fetcher);
+  const firstPage = render(<RuntimeBoundary><Consumer /></RuntimeBoundary>);
+  await advance(5000);
+  firstPage.unmount();
+
+  fetcher.mockImplementation(async () => unauthorized());
+  render(<RuntimeBoundary><Consumer /></RuntimeBoundary>);
+  await advance();
+  expect(screen.getByText("mac:https://mac.example")).toBeInTheDocument();
+});
+
+it("ignores a remembered selection when the configured backend URLs change", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.startsWith("https://windows")
+    ? unauthorized() : new Response(null, { status: 503 })));
+  const firstPage = render(<RuntimeBoundary><Consumer /></RuntimeBoundary>);
+  await advance(5000);
+  firstPage.unmount();
+  const key = window.sessionStorage.key(0)!;
+  const remembered = window.sessionStorage.getItem(key)!;
+  window.sessionStorage.setItem(key, remembered.replace("https://windows.example", "https://other.example"));
+
+  render(<RuntimeBoundary><Consumer /></RuntimeBoundary>);
+  expect(screen.getByText("mac:https://mac.example")).toBeInTheDocument();
+});
+
+it("still fails over when browser session storage is blocked", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("Blocked", "SecurityError"); });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Blocked", "SecurityError"); });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => url.startsWith("https://windows")
+    ? unauthorized() : new Response(null, { status: 503 })));
+  render(<RuntimeBoundary><Consumer /></RuntimeBoundary>);
+  await advance(5000);
+  expect(screen.getByText("windows:https://windows.example")).toBeInTheDocument();
 });
 
 it("changes platform, metadata and websocket URLs together", () => {

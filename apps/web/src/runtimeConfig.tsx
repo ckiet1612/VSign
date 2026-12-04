@@ -35,9 +35,30 @@ export function windowsConfig(): RuntimeConfig {
       ? { ...model, httpUrl: windows.httpUrl, wsUrl: windows.wsUrl } : model) };
 }
 
+const FALLBACK_SESSION_KEY = "vsign.platform-fallback";
+const fallbackIdentity = () => JSON.stringify([config.platformHttpUrl, config.windowsRuntime?.httpUrl]);
+
+function rememberedWindows(): boolean {
+  if (!config.windowsRuntime || config.publicDemo) return false;
+  try {
+    return window.sessionStorage.getItem(FALLBACK_SESSION_KEY) === fallbackIdentity();
+  } catch {
+    return false;
+  }
+}
+
+function rememberWindows(): void {
+  try {
+    window.sessionStorage.setItem(FALLBACK_SESSION_KEY, fallbackIdentity());
+  } catch {
+    // Storage may be blocked; failover must still work for the current page.
+  }
+}
+
 /** Separate databases: remount all consumers on failover; never replay writes or fail back mid-session. */
 export function RuntimeBoundary({ children }: { children: ReactNode }) {
-  const [windows, setWindows] = useState(false);
+  // Reloading the same tab must keep its selected database instead of retrying a down Mac.
+  const [windows, setWindows] = useState(rememberedWindows);
   useEffect(() => {
     if (!config.windowsRuntime || config.publicDemo || windows) return;
     let disposed = false;
@@ -56,7 +77,10 @@ export function RuntimeBoundary({ children }: { children: ReactNode }) {
         const fallbackTimeout = window.setTimeout(() => request?.abort(), 4000);
         const fallbackOk = await platformHealthy(config.windowsRuntime!.httpUrl, request.signal);
         window.clearTimeout(fallbackTimeout);
-        if (!disposed && fallbackOk) setWindows(true);
+        if (!disposed && fallbackOk) {
+          rememberWindows();
+          setWindows(true);
+        }
       }
       request = null;
     };
