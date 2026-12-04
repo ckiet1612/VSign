@@ -103,6 +103,17 @@ least three minutes, and check health from an independent connection. Inspect
 `startup-probe-latest.json` after login. Only `no_login_boot_test_passed: true`
 constitutes a successful automated no-login startup check.
 
+Windows automatic restart sign-on (ARSO) can create a locked user session before
+anyone unlocks the sign-in screen. That makes `interactive_user_present` true,
+so the probe correctly refuses to count that run as a no-login test. For a strict
+test, save the original presence and DWORD value of
+`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\DisableAutomaticRestartSignOn`
+in the restricted backup directory, temporarily set it to `1`, and reboot.
+After collecting the result, restore the original value, or remove only that
+value if it was originally absent. The probe records whether this policy was
+disabled and explains why the no-login check passed or failed. See
+[Microsoft's ARSO documentation](https://learn.microsoft.com/en-us/windows-server/identity/ad-ds/manage/component-updates/winlogon-automatic-restart-sign-on--arso-).
+
 Set BIOS **Restore on AC Power Loss = Power On** manually, where supported.
 Prefer wired networking. Keep this machine plugged in. BIOS/power-loss behavior,
 a physical cable test, Mac shutdown/failover, the web Modal switch, and a real

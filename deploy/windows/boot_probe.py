@@ -25,7 +25,18 @@ def main():
     os.environ.pop("INFERENCE_TOKEN_SECRET", None)
     os.environ.pop("CLOUDFLARE_TURN_KEY_ID", None)
     os.environ.pop("CLOUDFLARE_TURN_API_TOKEN", None)
-    query = r"""$os=Get-CimInstance Win32_OperatingSystem; $cs=Get-CimInstance Win32_ComputerSystem; $p=Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue; [pscustomobject]@{boot_time=$os.LastBootUpTime.ToString('o');interactive_user_present=[bool]$cs.UserName;backend_pid=$p.OwningProcess} | ConvertTo-Json -Compress"""
+    query = r"""
+$os=Get-CimInstance Win32_OperatingSystem
+$cs=Get-CimInstance Win32_ComputerSystem
+$p=Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue
+$arso=Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name DisableAutomaticRestartSignOn -ErrorAction SilentlyContinue
+[pscustomobject]@{
+    boot_time=$os.LastBootUpTime.ToString('o')
+    interactive_user_present=[bool]$cs.UserName
+    automatic_restart_sign_on_disabled=($arso -eq 1)
+    backend_pid=$p.OwningProcess
+} | ConvertTo-Json -Compress
+"""
     started = time.monotonic()
     result = {"probe_started": dt.datetime.now().astimezone().isoformat()}
     while True:
@@ -62,6 +73,14 @@ def main():
     result["passed"] = bool(row["ok"] and result["modal_off"] and result["turn"].get("servers", 0) > 0
                             and result["secret_length"] == 64 and result["secret_sha256_prefix"] == "6aa4623be037")
     result["no_login_boot_test_passed"] = bool(result["passed"] and not facts["interactive_user_present"] and result["seconds_since_boot"] <= 180)
+    if not result["passed"]:
+        result["no_login_boot_test_reason"] = "Runtime checks failed."
+    elif facts["interactive_user_present"]:
+        result["no_login_boot_test_reason"] = "A user session already exists; check automatic restart sign-on or early login."
+    elif result["seconds_since_boot"] > 180:
+        result["no_login_boot_test_reason"] = "Runtime checks completed more than 180 seconds after boot."
+    else:
+        result["no_login_boot_test_reason"] = "Runtime checks passed within 180 seconds without a user session."
     output = runtime / "logs/startup-probe-latest.json"
     temporary = output.with_suffix(".tmp")
     temporary.write_text(json.dumps(result, indent=2), encoding="utf-8")
